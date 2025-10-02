@@ -14,10 +14,15 @@ class JiraClient {
   private config: JiraConfig;
   private headers: { Authorization: string };
 
-  constructor(config: JiraConfig) {
-    this.config = config;
+  constructor(config?: JiraConfig) {
+    // Use environment variables if no config provided
+    this.config = config || {
+      url: process.env.JIRA_URL!,
+      token: process.env.JIRA_TOKEN!
+    };
+    
     this.headers = {
-      Authorization: `Bearer ${config.token}`
+      Authorization: `Bearer ${this.config.token}`
     };
   }
 
@@ -163,6 +168,130 @@ class JiraClient {
     } catch (error: any) {
       console.log(chalk.red(`❌ Error adding comment: ${error.message}`));
       return false;
+    }
+  }
+
+  /**
+   * Search for tickets using JQL
+   */
+  async searchTickets(jql: string = '', maxResults: number = 20) {
+    try {
+      const params = new URLSearchParams({
+        jql,
+        maxResults: maxResults.toString(),
+        fields: 'key,summary,status,assignee,reporter,priority,issuetype,description'
+      });
+
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/search?${params}`,
+        { headers: this.headers }
+      );
+
+      return response.data;
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error searching tickets: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Get available statuses for a specific project
+   */
+  async getProjectStatuses(projectKey: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/project/${projectKey}/statuses`,
+        { headers: this.headers }
+      );
+
+      // Flatten the statuses from all issue types
+      const allStatuses = new Map();
+      response.data.forEach((issueType: any) => {
+        issueType.statuses.forEach((status: any) => {
+          allStatuses.set(status.id, status);
+        });
+      });
+
+      return Array.from(allStatuses.values());
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting project statuses: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Get all available statuses in JIRA
+   */
+  async getAllStatuses() {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/status`,
+        { headers: this.headers }
+      );
+
+      return response.data;
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting all statuses: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Get user's saved filters
+   */
+  async getMyFilters() {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/filter/favourite`,
+        { headers: this.headers }
+      );
+
+      return response.data;
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting filters: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Execute a saved filter by ID
+   */
+  async executeFilter(filterId: string, maxResults: number = 20) {
+    try {
+      const params = new URLSearchParams({
+        maxResults: maxResults.toString(),
+        fields: 'key,summary,status,assignee,reporter,priority,issuetype,description'
+      });
+
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/filter/${filterId}?${params}`,
+        { headers: this.headers }
+      );
+
+      // Get the filter details first
+      const filterResponse = await axios.get(
+        `${this.config.url}/rest/api/2/filter/${filterId}`,
+        { headers: this.headers }
+      );
+
+      // Execute the search using the filter's JQL
+      const searchResponse = await axios.get(
+        `${this.config.url}/rest/api/2/search?jql=${encodeURIComponent(filterResponse.data.jql)}&maxResults=${maxResults}&fields=key,summary,status,assignee,reporter,priority,issuetype,description`,
+        { headers: this.headers }
+      );
+
+      return {
+        filter: filterResponse.data,
+        results: searchResponse.data
+      };
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error executing filter: ${error.message}`));
+      throw error;
     }
   }
 }
