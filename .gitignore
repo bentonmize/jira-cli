@@ -29,18 +29,23 @@ pids
 tmp/
 temp/
 
-# Environment variables
+# Environment variables (SECURITY: Contains credentials!)
 .env
 .env.local
 .env.development.local
 .env.test.local
 .env.production.local
 
-# Add language-specific ignores as needed
-# For example:
-# node_modules/     # Node.js
-# __pycache__/      # Python
-# target/           # Java/Rust
-# bin/              # Go
-# build/            # General build output
-# dist/             # Distribution files
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+
+# Build output
+dist/
+build/
+
+# TypeScript
+*.tsbuildinfo
