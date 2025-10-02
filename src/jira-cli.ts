@@ -2,6 +2,7 @@
 
 import { Command } from 'commander';
 import chalk from 'chalk';
+import inquirer from 'inquirer';
 import { JiraClient } from './jira-client.js';
 
 const program = new Command();
@@ -329,6 +330,142 @@ program
       }
     } catch (error) {
       console.error(chalk.red('❌ Error executing filter:'), error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
+// Interactive filter selection command
+program
+  .command('pick-filter')
+  .description('Interactively select and run a saved JIRA filter')
+  .option('-l, --limit <limit>', 'Limit number of results', '20')
+  .action(async (options) => {
+    try {
+      console.log(chalk.blue('🔍 Loading your saved filters...'));
+      const filters = await jiraClient.getMyFilters();
+      
+      if (!filters || filters.length === 0) {
+        console.log(chalk.yellow('📭 No saved filters found'));
+        return;
+      }
+      
+      // Create choices for inquirer
+      const choices = filters.map((filter: any) => ({
+        name: `${chalk.cyan(filter.name)} ${chalk.gray(`(${filter.id})`)} ${filter.description ? chalk.gray(`- ${filter.description}`) : ''}`,
+        value: filter.id,
+        short: filter.name
+      }));
+      
+      // Add option to cancel
+      choices.push({
+        name: chalk.gray('✕ Cancel'),
+        value: 'cancel',
+        short: 'Cancel'
+      });
+      
+      console.log(''); // Add some space
+      const answers = await inquirer.prompt([
+        {
+          type: 'list',
+          name: 'filterId',
+          message: 'Select a filter to run:',
+          choices: choices,
+          pageSize: 10
+        }
+      ]);
+      
+      if (answers.filterId === 'cancel') {
+        console.log(chalk.gray('Operation cancelled'));
+        return;
+      }
+      
+      // Find the selected filter for display
+      const selectedFilter = filters.find((f: any) => f.id === answers.filterId);
+      console.log(chalk.blue(`\n🔍 Executing filter: ${selectedFilter.name}...`));
+      
+      const maxResults = parseInt(options.limit) || 20;
+      const result = await jiraClient.executeFilter(answers.filterId, maxResults);
+      
+      if (result.results.issues && result.results.issues.length > 0) {
+        console.log(chalk.green(`✅ Filter "${result.filter.name}" returned ${result.results.issues.length} ticket(s):`));
+        console.log(chalk.gray(`JQL: ${result.filter.jql}`));
+        console.log('');
+        
+        // Print header
+        const keyWidth = 12;
+        const statusWidth = 18;
+        const assigneeWidth = 18;
+        const typeWidth = 12;
+        
+        console.log(
+          chalk.bold(
+            'KEY'.padEnd(keyWidth) + ' ' +
+            'STATUS'.padEnd(statusWidth) + ' ' +
+            'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
+            'TYPE'.padEnd(typeWidth) + ' ' +
+            'SUMMARY'
+          )
+        );
+        console.log(chalk.gray('─'.repeat(100)));
+        
+        // Print tickets
+        result.results.issues.forEach((ticket: any) => {
+          const key = ticket.key.padEnd(keyWidth);
+          const status = (ticket.fields.status?.name || 'Unknown').substring(0, statusWidth - 1).padEnd(statusWidth);
+          const assignee = (ticket.fields.assignee?.displayName || 'Unassigned').substring(0, assigneeWidth - 1).padEnd(assigneeWidth);
+          const type = (ticket.fields.issuetype?.name || 'Unknown').substring(0, typeWidth - 1).padEnd(typeWidth);
+          const summary = (ticket.fields.summary || 'No summary').substring(0, 60);
+          
+          console.log(
+            chalk.cyan(key) + ' ' +
+            chalk.yellow(status) + ' ' +
+            chalk.green(assignee) + ' ' +
+            chalk.magenta(type) + ' ' +
+            summary
+          );
+        });
+        
+        if (result.results.total > result.results.issues.length) {
+          console.log('');
+          console.log(chalk.gray(`Showing ${result.results.issues.length} of ${result.results.total} total results`));
+        }
+        
+        // Ask if they want to select a ticket to view details
+        if (result.results.issues.length > 0) {
+          console.log('');
+          const ticketChoices = result.results.issues.map((ticket: any) => ({
+            name: `${chalk.cyan(ticket.key)} - ${ticket.fields.summary}`,
+            value: ticket.key,
+            short: ticket.key
+          }));
+          
+          ticketChoices.push({
+            name: chalk.gray('✕ Done'),
+            value: 'done',
+            short: 'Done'
+          });
+          
+          const ticketAnswer = await inquirer.prompt([
+            {
+              type: 'list',
+              name: 'selectedTicket',
+              message: 'Select a ticket to view details (or Done to finish):',
+              choices: ticketChoices,
+              pageSize: 10
+            }
+          ]);
+          
+          if (ticketAnswer.selectedTicket !== 'done') {
+            console.log(chalk.blue(`\n🔍 Fetching ticket ${ticketAnswer.selectedTicket}...`));
+            const ticket = await jiraClient.getTicket(ticketAnswer.selectedTicket);
+            // The ticket details are already printed by getTicket method
+          }
+        }
+      } else {
+        console.log(chalk.yellow(`📭 Filter "${result.filter.name}" returned no results`));
+      }
+    } catch (error) {
+      console.error(chalk.red('❌ Error with interactive filter selection:'), error instanceof Error ? error.message : error);
       process.exit(1);
     }
   });
