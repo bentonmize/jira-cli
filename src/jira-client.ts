@@ -294,6 +294,103 @@ class JiraClient {
       throw error;
     }
   }
+
+  /**
+   * Get available priorities
+   */
+  async getPriorities() {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/priority`,
+        { headers: this.headers }
+      );
+
+      return response.data;
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting priorities: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Update a ticket's priority
+   */
+  async updateTicketPriority(ticketId: string, priorityId: string) {
+    try {
+      console.log(chalk.blue(`🔄 Updating ${ticketId} priority...`));
+      
+      await axios.put(
+        `${this.config.url}/rest/api/2/issue/${ticketId}`,
+        {
+          fields: {
+            priority: {
+              id: priorityId
+            }
+          }
+        },
+        { headers: this.headers }
+      );
+
+      console.log(chalk.green(`✅ Successfully updated ${ticketId} priority`));
+      return true;
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error updating ticket priority: ${error.message}`));
+      return false;
+    }
+  }
+
+  /**
+   * Get comments for an issue
+   */
+  async getComments(ticketId: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/issue/${ticketId}/comment`,
+        { headers: this.headers }
+      );
+
+      return response.data.comments || [];
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting comments for ${ticketId}: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Get issue changelog (history)
+   */
+  async getChangelog(ticketId: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/issue/${ticketId}?expand=changelog`,
+        { headers: this.headers }
+      );
+
+      return response.data.changelog || { histories: [] };
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting changelog for ${ticketId}: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Get attachments metadata for an issue
+   */
+  async getAttachments(ticketId: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/issue/${ticketId}?fields=attachment`,
+        { headers: this.headers }
+      );
+
+      return response.data.fields?.attachment || [];
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting attachments for ${ticketId}: ${error.message}`));
+      throw error;
+    }
+  }
 }
 
 // Test script

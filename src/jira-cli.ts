@@ -444,21 +444,119 @@ program
             value: 'done',
             short: 'Done'
           });
-          
-          const ticketAnswer = await inquirer.prompt([
-            {
-              type: 'list',
-              name: 'selectedTicket',
-              message: 'Select a ticket to view details (or Done to finish):',
-              choices: ticketChoices,
-              pageSize: 10
+
+          // Keep showing the ticket list until user chooses Done
+          let keepSelecting = true;
+          while (keepSelecting) {
+            const ticketAnswer = await inquirer.prompt([
+              {
+                type: 'list',
+                name: 'selectedTicket',
+                message: 'Select a ticket to view details (or Done to finish):',
+                choices: ticketChoices,
+                pageSize: 10
+              }
+            ]);
+
+            if (ticketAnswer.selectedTicket === 'done') {
+              keepSelecting = false;
+              break;
             }
-          ]);
-          
-          if (ticketAnswer.selectedTicket !== 'done') {
+
             console.log(chalk.blue(`\n🔍 Fetching ticket ${ticketAnswer.selectedTicket}...`));
             const ticket = await jiraClient.getTicket(ticketAnswer.selectedTicket);
+
             // The ticket details are already printed by getTicket method
+            // Present an interactive menu for more details
+            const detailChoices = [
+              { name: 'Summary', value: 'summary' },
+              { name: 'Description', value: 'description' },
+              { name: 'Comments', value: 'comments' },
+              { name: 'Changelog / History', value: 'changelog' },
+              { name: 'Attachments', value: 'attachments' },
+              { name: 'Back to ticket list', value: 'back' }
+            ];
+
+            let backToList = false;
+            while (!backToList) {
+              const choiceAns = await inquirer.prompt([
+                {
+                  type: 'list',
+                  name: 'detail',
+                  message: `What would you like to view for ${ticket.key}?`,
+                  choices: detailChoices,
+                  pageSize: 10
+                }
+              ]);
+
+              switch (choiceAns.detail) {
+                case 'summary':
+                  console.log(chalk.bold('\nSummary:'));
+                  console.log(ticket.fields.summary || 'No summary');
+                  break;
+
+                case 'description':
+                  console.log(chalk.bold('\nDescription:'));
+                  console.log(ticket.fields.description || 'No description');
+                  break;
+
+                case 'comments': {
+                  console.log(chalk.bold('\nComments:'));
+                  const comments = await jiraClient.getComments(ticket.key);
+                  if (!comments || comments.length === 0) {
+                    console.log(chalk.gray('No comments'));
+                  } else {
+                    comments.forEach((c: any, idx: number) => {
+                      console.log(chalk.yellow(`\n[${idx + 1}] ${c.author.displayName} (${c.created}):`));
+                      console.log(c.body || '(empty)');
+                    });
+                  }
+                  break;
+                }
+
+                case 'changelog': {
+                  console.log(chalk.bold('\nChangelog / History:'));
+                  const changelog = await jiraClient.getChangelog(ticket.key);
+                  const histories = changelog.histories || [];
+                  if (histories.length === 0) {
+                    console.log(chalk.gray('No changelog entries'));
+                  } else {
+                    histories.slice(-20).reverse().forEach((h: any) => {
+                      console.log(chalk.gray(`\nBy: ${h.author.displayName} at ${h.created}`));
+                      h.items.forEach((it: any) => {
+                        console.log(chalk.magenta(` - ${it.field}: ${it.fromString || ''} → ${it.toString || ''}`));
+                      });
+                    });
+                  }
+                  break;
+                }
+
+                case 'attachments': {
+                  console.log(chalk.bold('\nAttachments:'));
+                  const attachments = await jiraClient.getAttachments(ticket.key);
+                  if (!attachments || attachments.length === 0) {
+                    console.log(chalk.gray('No attachments'));
+                  } else {
+                    attachments.forEach((a: any) => {
+                      console.log(chalk.cyan(`\n- ${a.filename} (${a.size} bytes) by ${a.author?.displayName || 'unknown'}`));
+                      console.log(chalk.gray(`  URL: ${a.content}`));
+                    });
+                  }
+                  break;
+                }
+
+                case 'back':
+                default:
+                  backToList = true;
+                  break;
+              }
+
+              // after viewing, pause so user can read (unless going back)
+              if (!backToList) {
+                await inquirer.prompt([{ type: 'input', name: 'continue', message: 'Press Enter to continue...' }]);
+              }
+            }
+            // after backToList becomes true, loop will return to ticket list
           }
         }
       } else {
@@ -466,6 +564,92 @@ program
       }
     } catch (error) {
       console.error(chalk.red('❌ Error with interactive filter selection:'), error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
+// Update ticket priority command
+program
+  .command('set-priority <ticketId>')
+  .description('Update the priority of a JIRA ticket')
+  .action(async (ticketId: string) => {
+    try {
+      console.log(chalk.blue(`🔍 Loading ticket ${ticketId} and available priorities...`));
+      
+      // Get current ticket info and available priorities in parallel
+      const [ticket, priorities] = await Promise.all([
+        jiraClient.getTicket(ticketId),
+        jiraClient.getPriorities()
+      ]);
+      
+      if (!ticket) {
+        console.log(chalk.red(`❌ Ticket ${ticketId} not found`));
+        return;
+      }
+      
+      const currentPriority = ticket.fields.priority?.name || 'None';
+      console.log(chalk.gray(`Current priority: ${currentPriority}`));
+      console.log('');
+      
+      // Create priority choices
+      const priorityChoices = priorities.map((priority: any) => ({
+        name: `${priority.name} ${priority.name === currentPriority ? chalk.gray('(current)') : ''}`,
+        value: priority.id,
+        short: priority.name
+      }));
+      
+      // Add cancel option
+      priorityChoices.push({
+        name: chalk.gray('✕ Cancel'),
+        value: 'cancel',
+        short: 'Cancel'
+      });
+      
+      const answer = await inquirer.prompt([
+        {
+          type: 'list',
+          name: 'priorityId',
+          message: `Select new priority for ${ticketId}:`,
+          choices: priorityChoices,
+          pageSize: 10
+        }
+      ]);
+      
+      if (answer.priorityId === 'cancel') {
+        console.log(chalk.gray('Operation cancelled'));
+        return;
+      }
+      
+      // Find the selected priority name for confirmation
+      const selectedPriority = priorities.find((p: any) => p.id === answer.priorityId);
+      
+      // Confirm the change
+      const confirmation = await inquirer.prompt([
+        {
+          type: 'confirm',
+          name: 'confirmed',
+          message: `Update ${ticketId} priority from "${currentPriority}" to "${selectedPriority.name}"?`,
+          default: false
+        }
+      ]);
+      
+      if (!confirmation.confirmed) {
+        console.log(chalk.gray('Operation cancelled'));
+        return;
+      }
+      
+      // Update the priority
+      const success = await jiraClient.updateTicketPriority(ticketId, answer.priorityId);
+      
+      if (success) {
+        console.log(chalk.green(`🎉 Successfully updated ${ticketId} priority to "${selectedPriority.name}"`));
+        
+        // Show updated ticket info
+        console.log(chalk.blue('\n🔍 Updated ticket info:'));
+        await jiraClient.getTicket(ticketId);
+      }
+    } catch (error) {
+      console.error(chalk.red('❌ Error updating priority:'), error instanceof Error ? error.message : error);
       process.exit(1);
     }
   });
