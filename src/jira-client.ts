@@ -1,6 +1,9 @@
 import axios from 'axios';
 import chalk from 'chalk';
 import dotenv from 'dotenv';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 // Load environment variables
 dotenv.config();
@@ -15,12 +18,69 @@ class JiraClient {
   private headers: { Authorization: string };
 
   constructor(config?: JiraConfig) {
-    // Use environment variables if no config provided
-    this.config = config || {
-      url: process.env.JIRA_URL!,
-      token: process.env.JIRA_TOKEN!
-    };
-    
+    // Use provided config first, then env vars, then global config file fallback
+    if (config && config.url && config.token) {
+      this.config = config;
+    } else {
+      const envUrl = process.env.JIRA_URL;
+      const envToken = process.env.JIRA_TOKEN;
+
+      if (envUrl && envToken) {
+        this.config = { url: envUrl, token: envToken };
+      } else {
+        // Try global config locations
+        const possiblePaths = [
+          path.join(os.homedir(), '.jira-cli'),
+          path.join(os.homedir(), '.jira-cli.json'),
+          path.join(os.homedir(), '.config', 'jira-cli', 'config.json')
+        ];
+
+        let found: JiraConfig | null = null;
+        for (const p of possiblePaths) {
+          try {
+            if (!fs.existsSync(p)) continue;
+            const data = fs.readFileSync(p, 'utf8');
+            // allow plain key=value or JSON
+            if (data.trim().startsWith('{')) {
+              const parsed = JSON.parse(data);
+              if (parsed.url && parsed.token) {
+                found = { url: parsed.url, token: parsed.token };
+                break;
+              }
+            } else {
+              // parse simple KEY=VAL lines
+              const lines = data.split(/\r?\n/);
+              const map: any = {};
+              for (const line of lines) {
+                const m = line.match(/^\s*([^=]+)=(.*)$/);
+                if (m) map[m[1].trim()] = m[2].trim();
+              }
+              if (map.JIRA_URL && map.JIRA_TOKEN) {
+                found = { url: map.JIRA_URL, token: map.JIRA_TOKEN };
+                break;
+              }
+            }
+          } catch (e) {
+            // ignore and continue
+          }
+        }
+
+        if (found) {
+          this.config = found;
+        } else {
+          throw new Error('JIRA configuration not found. Set JIRA_URL and JIRA_TOKEN in environment or create ~/.jira-cli or ~/.config/jira-cli/config.json');
+        }
+      }
+    }
+
+    // Validate URL
+    try {
+      // eslint-disable-next-line no-new
+      new URL(this.config.url);
+    } catch (e) {
+      throw new Error(`Invalid JIRA_URL: ${this.config.url}`);
+    }
+
     this.headers = {
       Authorization: `Bearer ${this.config.token}`
     };

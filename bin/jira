@@ -1,9 +1,22 @@
 #!/usr/bin/env node
 
-// Small wrapper to run the project CLI as `jira`
-// It invokes the TypeScript entrypoint via tsx.
+// Small wrapper to run the project CLI as `jira`.
+// Use an absolute path to the packaged entry file so the command works
+// regardless of the current working directory.
 
 (async () => {
 	const { spawnSync } = await import('child_process');
-	spawnSync('npx', ['tsx', 'src/jira-cli.ts', ...process.argv.slice(2)], { stdio: 'inherit' });
+	const { fileURLToPath } = await import('url');
+	const { dirname, resolve } = await import('path');
+
+	// Determine the package root based on this wrapper's location
+	const __filename = fileURLToPath(import.meta.url);
+	const binDir = dirname(__filename);
+	const pkgRoot = resolve(binDir, '..');
+
+	// Absolute path to the TS entry inside the installed package
+	const entry = resolve(pkgRoot, 'src', 'jira-cli.ts');
+
+	// Use npx to run tsx with the absolute entry path so resolution is independent of CWD
+	spawnSync('npx', ['tsx', entry, ...process.argv.slice(2)], { stdio: 'inherit' });
 })();

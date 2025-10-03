@@ -82,6 +82,81 @@ async function interactiveChangePriority(ticketId: string) {
   }
 }
 
+// Helper to render a shortened priority label
+function shortPriority(name: string | undefined) {
+  if (!name) return 'NA';
+  const map: Record<string, string> = {
+    'Highest': 'HS',
+    'High': 'H',
+    'Medium': 'M',
+    'Low': 'L',
+    'Lowest': 'LS'
+  };
+  const normalized = String(name).trim();
+  if (map[normalized]) return map[normalized];
+  // otherwise take up to 2 chars from words or the first 2 letters
+  const parts = normalized.split(/\s+/).map(p => p[0]).filter(Boolean).join('');
+  return (parts || normalized.substring(0,2)).toUpperCase();
+}
+
+// Colorize and shorten priority for table display
+function colorShortPriority(name: string | undefined) {
+  const short = shortPriority(name === 'None' ? undefined : name);
+  switch (short) {
+    case 'HS':
+      return chalk.red(short);
+    case 'H':
+      return chalk.magenta(short);
+    case 'M':
+      return chalk.yellow(short);
+    case 'L':
+      return chalk.green(short);
+    case 'LS':
+      return chalk.dim.green(short);
+    default:
+      return chalk.white(short);
+  }
+}
+
+// Shorten and color issue type
+function colorShortType(typeName: string | undefined) {
+  if (!typeName) return chalk.blue('NA');
+  const t = String(typeName).trim().toLowerCase();
+  if (t.includes('bug')) return chalk.red('BUG');
+  if (t.includes('story')) return chalk.magenta('STY');
+  if (t.includes('task')) return chalk.cyan('TSK');
+  if (t.includes('epic')) return chalk.yellow('EPI');
+  if (t.includes('sub')) return chalk.blue('SUB');
+  // fallback: first 3 letters
+  return chalk.white(t.substring(0,3).toUpperCase());
+}
+
+// Return uncolored short type code
+function shortType(typeName: string | undefined) {
+  if (!typeName) return 'NA';
+  const t = String(typeName).trim().toLowerCase();
+  if (t.includes('bug')) return 'BUG';
+  if (t.includes('story')) return 'STY';
+  if (t.includes('task')) return 'TSK';
+  if (t.includes('epic')) return 'EPI';
+  if (t.includes('sub')) return 'SUB';
+  return t.substring(0,3).toUpperCase();
+}
+
+// Produce a padded colored priority cell (colors applied only to the short token)
+function paddedColoredPriority(name: string | undefined, width: number) {
+  const token = shortPriority(name === 'None' ? undefined : name);
+  const pad = ' '.repeat(Math.max(0, width - token.length));
+  return colorShortPriority(name) + pad;
+}
+
+// Produce a padded colored type cell
+function paddedColoredType(name: string | undefined, width: number) {
+  const token = shortType(name);
+  const pad = ' '.repeat(Math.max(0, width - token.length));
+  return colorShortType(name) + pad;
+}
+
 program
   .name('jira-cli')
   .description('CLI tool for JIRA operations')
@@ -165,18 +240,20 @@ program
         console.log('');
         
         // Print header
-        const keyWidth = 12;
-        const statusWidth = 18;
-        const assigneeWidth = 18;
-        const typeWidth = 12;
+      const keyWidth = 12;
+    const statusWidth = 14;
+    const assigneeWidth = 16;
+    const priorityWidth = 3; // 'P'
+    const typeWidth = 3; // 'T'
         
         console.log(
           chalk.bold(
-            'KEY'.padEnd(keyWidth) + ' ' +
-            'STATUS'.padEnd(statusWidth) + ' ' +
-            'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
-            'TYPE'.padEnd(typeWidth) + ' ' +
-            'SUMMARY'
+    'KEY'.padEnd(keyWidth) + ' ' +
+  'STATUS'.padEnd(statusWidth) + ' ' +
+  'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
+  'P'.padEnd(priorityWidth) + ' ' +
+  'T'.padEnd(typeWidth) + ' ' +
+  'SUMMARY'
           )
         );
         console.log(chalk.gray('─'.repeat(100)));
@@ -186,14 +263,16 @@ program
           const key = ticket.key.padEnd(keyWidth);
           const status = (ticket.fields.status?.name || 'Unknown').substring(0, statusWidth - 1).padEnd(statusWidth);
           const assignee = (ticket.fields.assignee?.displayName || 'Unassigned').substring(0, assigneeWidth - 1).padEnd(assigneeWidth);
-          const type = (ticket.fields.issuetype?.name || 'Unknown').substring(0, typeWidth - 1).padEnd(typeWidth);
+          const priority = paddedColoredPriority(ticket.fields.priority?.name || 'None', priorityWidth);
+          const type = paddedColoredType(ticket.fields.issuetype?.name || 'Unknown', typeWidth);
           const summary = (ticket.fields.summary || 'No summary').substring(0, 60);
           
           console.log(
             chalk.cyan(key) + ' ' +
             chalk.yellow(status) + ' ' +
             chalk.green(assignee) + ' ' +
-            chalk.magenta(type) + ' ' +
+            priority + ' ' +
+            type + ' ' +
             summary
           );
         });
@@ -359,19 +438,21 @@ program
         console.log(chalk.gray(`JQL: ${result.filter.jql}`));
         console.log('');
         
-        // Print header
-        const keyWidth = 12;
-        const statusWidth = 18;
-        const assigneeWidth = 18;
-        const typeWidth = 12;
+    // Print header
+    const keyWidth = 12;
+  const statusWidth = 14;
+  const assigneeWidth = 16;
+  const priorityWidth = 3; // P
+  const typeWidth = 3; // T
         
         console.log(
           chalk.bold(
-            'KEY'.padEnd(keyWidth) + ' ' +
-            'STATUS'.padEnd(statusWidth) + ' ' +
-            'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
-            'TYPE'.padEnd(typeWidth) + ' ' +
-            'SUMMARY'
+    'KEY'.padEnd(keyWidth) + ' ' +
+  'STATUS'.padEnd(statusWidth) + ' ' +
+  'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
+  'P'.padEnd(priorityWidth) + ' ' +
+  'T'.padEnd(typeWidth) + ' ' +
+  'SUMMARY'
           )
         );
         console.log(chalk.gray('─'.repeat(100)));
@@ -381,14 +462,16 @@ program
           const key = ticket.key.padEnd(keyWidth);
           const status = (ticket.fields.status?.name || 'Unknown').substring(0, statusWidth - 1).padEnd(statusWidth);
           const assignee = (ticket.fields.assignee?.displayName || 'Unassigned').substring(0, assigneeWidth - 1).padEnd(assigneeWidth);
-          const type = (ticket.fields.issuetype?.name || 'Unknown').substring(0, typeWidth - 1).padEnd(typeWidth);
           const summary = (ticket.fields.summary || 'No summary').substring(0, 60);
-          
+          const priority = paddedColoredPriority(ticket.fields.priority?.name || 'None', priorityWidth);
+          const type = paddedColoredType(ticket.fields.issuetype?.name || 'Unknown', typeWidth);
+
           console.log(
             chalk.cyan(key) + ' ' +
             chalk.yellow(status) + ' ' +
             chalk.green(assignee) + ' ' +
-            chalk.magenta(type) + ' ' +
+            priority + ' ' +
+            type + ' ' +
             summary
           );
         });
@@ -464,17 +547,19 @@ program
         console.log('');
         
         // Print header
-        const keyWidth = 12;
-        const statusWidth = 18;
-        const assigneeWidth = 18;
-        const typeWidth = 12;
+  const keyWidth = 12;
+  const statusWidth = 14;
+  const assigneeWidth = 16;
+  const priorityWidth = 3; // P
+  const typeWidth = 3; // T
         
         console.log(
           chalk.bold(
             'KEY'.padEnd(keyWidth) + ' ' +
             'STATUS'.padEnd(statusWidth) + ' ' +
             'ASSIGNEE'.padEnd(assigneeWidth) + ' ' +
-            'TYPE'.padEnd(typeWidth) + ' ' +
+            'P'.padEnd(priorityWidth) + ' ' +
+            'T'.padEnd(typeWidth) + ' ' +
             'SUMMARY'
           )
         );
@@ -485,14 +570,16 @@ program
           const key = ticket.key.padEnd(keyWidth);
           const status = (ticket.fields.status?.name || 'Unknown').substring(0, statusWidth - 1).padEnd(statusWidth);
           const assignee = (ticket.fields.assignee?.displayName || 'Unassigned').substring(0, assigneeWidth - 1).padEnd(assigneeWidth);
-          const type = (ticket.fields.issuetype?.name || 'Unknown').substring(0, typeWidth - 1).padEnd(typeWidth);
+          const priority = paddedColoredPriority(ticket.fields.priority?.name || 'None', priorityWidth);
+          const type = paddedColoredType(ticket.fields.issuetype?.name || 'Unknown', typeWidth);
           const summary = (ticket.fields.summary || 'No summary').substring(0, 60);
           
           console.log(
             chalk.cyan(key) + ' ' +
             chalk.yellow(status) + ' ' +
             chalk.green(assignee) + ' ' +
-            chalk.magenta(type) + ' ' +
+            priority + ' ' +
+            type + ' ' +
             summary
           );
         });
