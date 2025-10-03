@@ -314,6 +314,33 @@ class JiraClient {
   }
 
   /**
+   * Get editable/allowed priority values for a specific issue.
+   * Uses the editmeta endpoint which takes into account field contexts, screen schemes, validators, etc.
+   */
+  async getEditablePriorities(issueId: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/issue/${issueId}/editmeta`,
+        { headers: this.headers }
+      );
+
+      // The editmeta payload contains a `fields` map. Priority field (id: "priority") should have allowedValues
+      const fields = response.data.fields || {};
+      const priorityField = fields.priority || fields['priority'];
+
+      if (priorityField && Array.isArray(priorityField.allowedValues)) {
+        return priorityField.allowedValues;
+      }
+
+      return [];
+    } catch (error: any) {
+      console.log(chalk.yellow(`⚠️ Could not fetch per-issue editable priorities: ${error.message}`));
+      // Don't throw — caller can fall back to global priorities
+      return [];
+    }
+  }
+
+  /**
    * Update a ticket's priority
    */
   async updateTicketPriority(ticketId: string, priorityId: string) {
@@ -389,6 +416,53 @@ class JiraClient {
     } catch (error: any) {
       console.log(chalk.red(`❌ Error getting attachments for ${ticketId}: ${error.message}`));
       throw error;
+    }
+  }
+
+  /**
+   * Get available transitions for an issue
+   */
+  async getTransitions(ticketId: string) {
+    try {
+      const response = await axios.get(
+        `${this.config.url}/rest/api/2/issue/${ticketId}/transitions`,
+        { headers: this.headers }
+      );
+
+      return response.data.transitions || [];
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error getting transitions for ${ticketId}: ${error.message}`));
+      throw error;
+    }
+  }
+
+  /**
+   * Transition an issue using a transition id and optional payload
+   */
+  async transitionIssue(ticketId: string, transitionId: string, payload?: any) {
+    try {
+      const body: any = { transition: { id: transitionId } };
+      if (payload && typeof payload === 'object') {
+        // merge additional fields into the body if provided
+        Object.assign(body, payload);
+      }
+
+      const response = await axios.post(
+        `${this.config.url}/rest/api/2/issue/${ticketId}/transitions`,
+        body,
+        { headers: this.headers }
+      );
+
+      return { success: true, data: response.data };
+    } catch (error: any) {
+      // Return structured error details
+      const err = {
+        success: false,
+        status: error.response?.status,
+        message: error.response?.data || error.message
+      };
+      console.log(chalk.red(`❌ Error transitioning ${ticketId}: ${err.message}`));
+      return err;
     }
   }
 }

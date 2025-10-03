@@ -10,6 +10,78 @@ const program = new Command();
 // Initialize JIRA client
 const jiraClient = new JiraClient();
 
+// Reusable interactive priority change flow
+async function interactiveChangePriority(ticketId: string) {
+  try {
+    console.log(chalk.blue(`🔍 Loading ticket ${ticketId} and available priorities...`));
+    // Prefer per-issue editable priorities (respects field contexts/screens/validators)
+    const ticketPromise = jiraClient.getTicket(ticketId);
+    const editablePrioritiesPromise = jiraClient.getEditablePriorities(ticketId).catch(() => []);
+    const globalPrioritiesPromise = jiraClient.getPriorities().catch(() => []);
+
+    const ticket = await ticketPromise;
+    let priorities = await editablePrioritiesPromise;
+    const usedEditable = Array.isArray(priorities) && priorities.length > 0;
+
+    if (!usedEditable) {
+      // fallback to global priorities
+      priorities = await globalPrioritiesPromise;
+      console.log(chalk.yellow('⚠️ Using global priorities (per-issue editable priorities not available or empty)'));
+    }
+
+    if (!ticket) return false;
+
+    const currentPriority = ticket.fields.priority?.name || 'None';
+    console.log(chalk.gray(`Current priority: ${currentPriority}`));
+    console.log('');
+
+    // Normalize priority objects: editablePriorities have 'id' and 'value' or 'name'
+    const priorityChoices = (priorities || []).map((priority: any) => {
+      const name = priority.name || priority.value || String(priority);
+      const id = priority.id || priority.key || name;
+      return {
+        name: `${name} ${name === currentPriority ? chalk.gray('(current)') : ''}`,
+        value: id,
+        short: name
+      };
+    });
+
+    priorityChoices.push({ name: chalk.gray('✕ Cancel'), value: 'cancel', short: 'Cancel' });
+
+    const answer = await inquirer.prompt([
+      { type: 'list', name: 'priorityId', message: `Select new priority for ${ticketId}:`, choices: priorityChoices, pageSize: 10 }
+    ]);
+
+    if (answer.priorityId === 'cancel') {
+      console.log(chalk.gray('Operation cancelled'));
+      return false;
+    }
+
+    const selectedPriority = priorities.find((p: any) => p.id === answer.priorityId);
+    const confirmation = await inquirer.prompt([
+      { type: 'confirm', name: 'confirmed', message: `Update ${ticketId} priority from "${currentPriority}" to "${selectedPriority.name}"?`, default: false }
+    ]);
+
+    if (!confirmation.confirmed) {
+      console.log(chalk.gray('Operation cancelled'));
+      return false;
+    }
+
+    const success = await jiraClient.updateTicketPriority(ticketId, answer.priorityId);
+    if (success) {
+      console.log(chalk.green(`🎉 Successfully updated ${ticketId} priority to "${selectedPriority.name}"`));
+      console.log(chalk.blue('\n🔍 Updated ticket info:'));
+      await jiraClient.getTicket(ticketId);
+      return true;
+    }
+
+    return false;
+  } catch (error) {
+    console.error(chalk.red('❌ Error updating priority:'), error instanceof Error ? error.message : error);
+    return false;
+  }
+}
+
 program
   .name('jira-cli')
   .description('CLI tool for JIRA operations')
@@ -474,6 +546,7 @@ program
               { name: 'Comments', value: 'comments' },
               { name: 'Changelog / History', value: 'changelog' },
               { name: 'Attachments', value: 'attachments' },
+              { name: 'Change Priority', value: 'change_priority' },
               { name: 'Back to ticket list', value: 'back' }
             ];
 
@@ -545,6 +618,12 @@ program
                   break;
                 }
 
+                case 'change_priority': {
+                  // call reusable interactive flow
+                  await interactiveChangePriority(ticket.key);
+                  break;
+                }
+
                 case 'back':
                 default:
                   backToList = true;
@@ -573,83 +652,105 @@ program
   .command('set-priority <ticketId>')
   .description('Update the priority of a JIRA ticket')
   .action(async (ticketId: string) => {
+    const ok = await interactiveChangePriority(ticketId);
+    if (!ok) {
+      // interactiveChangePriority already printed errors
+    }
+  });
+
+// New pick-priority command
+program
+  .command('pick-priority <ticketId>')
+  .description('Interactively pick and set a priority for a ticket')
+  .action(async (ticketId: string) => {
+    const ok = await interactiveChangePriority(ticketId);
+    if (!ok) {
+      // handled inside
+    }
+  });
+
+// set-status command (shorthand + interactive)
+program
+  .command('set-status <ticketId> [statusName]')
+  .description('Change the status of a ticket (interactive if no status provided)')
+  .option('-d, --dry-run', 'Show available transitions without performing any change')
+  .option('-f, --force', 'Skip confirmation prompts')
+  .action(async (ticketId: string, statusName: string | undefined, options) => {
     try {
-      console.log(chalk.blue(`🔍 Loading ticket ${ticketId} and available priorities...`));
-      
-      // Get current ticket info and available priorities in parallel
-      const [ticket, priorities] = await Promise.all([
-        jiraClient.getTicket(ticketId),
-        jiraClient.getPriorities()
-      ]);
-      
-      if (!ticket) {
-        console.log(chalk.red(`❌ Ticket ${ticketId} not found`));
+      console.log(chalk.blue(`🔍 Preparing to change status for ${ticketId}...`));
+
+      const ticket = await jiraClient.getTicket(ticketId);
+      if (!ticket) return;
+
+      const transitions = await jiraClient.getTransitions(ticketId);
+      if (!transitions || transitions.length === 0) {
+        console.log(chalk.yellow('No available transitions for this ticket.'));
         return;
       }
-      
-      const currentPriority = ticket.fields.priority?.name || 'None';
-      console.log(chalk.gray(`Current priority: ${currentPriority}`));
-      console.log('');
-      
-      // Create priority choices
-      const priorityChoices = priorities.map((priority: any) => ({
-        name: `${priority.name} ${priority.name === currentPriority ? chalk.gray('(current)') : ''}`,
-        value: priority.id,
-        short: priority.name
-      }));
-      
-      // Add cancel option
-      priorityChoices.push({
-        name: chalk.gray('✕ Cancel'),
-        value: 'cancel',
-        short: 'Cancel'
-      });
-      
-      const answer = await inquirer.prompt([
-        {
-          type: 'list',
-          name: 'priorityId',
-          message: `Select new priority for ${ticketId}:`,
-          choices: priorityChoices,
-          pageSize: 10
+
+      const mapByToName = transitions.reduce((acc: any, t: any) => {
+        const toName = t.to?.name || t.name || `Transition ${t.id}`;
+        acc[toName.toLowerCase()] = acc[toName.toLowerCase()] || [];
+        acc[toName.toLowerCase()].push(t);
+        return acc;
+      }, {} as Record<string, any[]>);
+
+      if (options.dryRun) {
+        console.log(chalk.green('Available transitions:'));
+        transitions.forEach((t: any) => console.log(`- ${t.id}: ${t.name} -> ${t.to?.name || ''}`));
+        return;
+      }
+
+      let chosenTransition: any | null = null;
+
+      if (statusName) {
+        const matches = mapByToName[statusName.toLowerCase()];
+        if (!matches || matches.length === 0) {
+          console.log(chalk.red(`No transition leads to status "${statusName}"`));
+          console.log(chalk.gray('Available transitions:'));
+          transitions.forEach((t: any) => console.log(`- ${t.id}: ${t.name} -> ${t.to?.name || ''}`));
+          return;
         }
-      ]);
-      
-      if (answer.priorityId === 'cancel') {
-        console.log(chalk.gray('Operation cancelled'));
-        return;
-      }
-      
-      // Find the selected priority name for confirmation
-      const selectedPriority = priorities.find((p: any) => p.id === answer.priorityId);
-      
-      // Confirm the change
-      const confirmation = await inquirer.prompt([
-        {
-          type: 'confirm',
-          name: 'confirmed',
-          message: `Update ${ticketId} priority from "${currentPriority}" to "${selectedPriority.name}"?`,
-          default: false
+
+        if (matches.length === 1) {
+          chosenTransition = matches[0];
+        } else {
+          // ambiguous - ask user to choose
+          const choice = await inquirer.prompt([{ type: 'list', name: 'tid', message: 'Multiple transitions match, choose one:', choices: matches.map((m: any) => ({ name: `${m.id}: ${m.name}`, value: m.id })) }]);
+          chosenTransition = matches.find((m: any) => m.id === choice.tid);
         }
-      ]);
-      
-      if (!confirmation.confirmed) {
-        console.log(chalk.gray('Operation cancelled'));
+      } else {
+        // interactive selection
+        const choices = transitions.map((t: any) => ({ name: `${t.id}: ${t.name} → ${t.to?.name || ''}`, value: t.id }));
+        const ans = await inquirer.prompt([{ type: 'list', name: 'tid', message: `Select transition for ${ticketId}:`, choices, pageSize: 10 }]);
+        chosenTransition = transitions.find((t: any) => t.id === ans.tid);
+      }
+
+      if (!chosenTransition) {
+        console.log(chalk.red('No transition selected'));
         return;
       }
-      
-      // Update the priority
-      const success = await jiraClient.updateTicketPriority(ticketId, answer.priorityId);
-      
-      if (success) {
-        console.log(chalk.green(`🎉 Successfully updated ${ticketId} priority to "${selectedPriority.name}"`));
-        
-        // Show updated ticket info
-        console.log(chalk.blue('\n🔍 Updated ticket info:'));
+
+      // If not forced, confirm
+      if (!options.force) {
+        const confirm = await inquirer.prompt([{ type: 'confirm', name: 'ok', message: `Apply transition '${chosenTransition.name}' -> '${chosenTransition.to?.name}' on ${ticketId}?`, default: false }]);
+        if (!confirm.ok) {
+          console.log(chalk.gray('Cancelled'));
+          return;
+        }
+      }
+
+      const result = await jiraClient.transitionIssue(ticketId, chosenTransition.id);
+      if (result && result.success) {
+        console.log(chalk.green(`✅ Transition applied: ${chosenTransition.name} -> ${chosenTransition.to?.name}`));
+        // Show updated ticket summary
         await jiraClient.getTicket(ticketId);
+      } else {
+        console.log(chalk.red('❌ Failed to apply transition'));
+        console.log(result);
       }
     } catch (error) {
-      console.error(chalk.red('❌ Error updating priority:'), error instanceof Error ? error.message : error);
+      console.error(chalk.red('❌ Error changing status:'), error instanceof Error ? error.message : error);
       process.exit(1);
     }
   });
