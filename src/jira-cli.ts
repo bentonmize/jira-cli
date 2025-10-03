@@ -4,6 +4,10 @@ import { Command } from 'commander';
 import chalk from 'chalk';
 import inquirer from 'inquirer';
 import { JiraClient } from './jira-client.js';
+import { exec } from 'child_process';
+import { promisify } from 'util';
+
+const execP = promisify(exec);
 
 const program = new Command();
 
@@ -883,6 +887,169 @@ program
       }
     } catch (error) {
       console.error(chalk.red('❌ Error changing status:'), error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
+// Helper: detect JIRA ticket key from current git branch name
+async function getTicketFromCurrentBranch(): Promise<string | null> {
+  try {
+    const { stdout } = await execP('git rev-parse --abbrev-ref HEAD');
+    const branch = String(stdout || '').trim();
+    if (!branch) return null;
+
+      // Build a regex from env JIRA_PROJECT_KEYS if provided (comma-separated keys like BASAL,AGPT,SGNL)
+      const envKeys = process.env.JIRA_PROJECT_KEYS;
+      let regex: RegExp;
+      if (envKeys) {
+        const keys = envKeys.split(',').map(k => k.trim()).filter(Boolean).map(k => k.replace(/[^A-Za-z0-9]/g, ''));
+        if (keys.length > 0) {
+          const group = keys.map(k => k.toUpperCase()).join('|');
+          regex = new RegExp(`\\b(?:${group})-\\d+\\b`, 'i');
+        } else {
+          regex = /([A-Z][A-Z0-9]+-\d+)/i;
+        }
+      } else {
+        regex = /([A-Z][A-Z0-9]+-\d+)/i; // generic fallback
+      }
+
+      const m = branch.match(regex);
+      if (m && m[0]) return String(m[0]);
+    return null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// New command: operate on ticket inferred from current git branch
+program
+  .command('branch-ticket')
+  .description('Detect ticket from current git branch and open interactive ticket options')
+  .action(async () => {
+    try {
+      console.log(chalk.blue('🔎 Detecting ticket from current git branch...'));
+      const ticketId = await getTicketFromCurrentBranch();
+      if (!ticketId) {
+        console.log(chalk.yellow('⚠️ No ticket key found in current branch name'));
+        console.log(chalk.gray('Branch naming examples: BASAL-1023/desc or BASAL-1023-info'));
+        process.exit(1);
+      }
+
+      console.log(chalk.green(`✅ Found ticket ${ticketId} based on branch`));
+
+      // Fetch ticket to ensure it exists
+      console.log(chalk.blue(`
+🔍 Fetching ticket ${ticketId}...`));
+      const ticket = await jiraClient.getTicket(ticketId);
+      if (!ticket) {
+        console.log(chalk.red('❌ Ticket not found in JIRA'));
+        process.exit(1);
+      }
+
+      // Reuse the interactive ticket detail flow from pick-filter: show details and present actions
+      const detailChoices = [
+        { name: 'Summary', value: 'summary' },
+        { name: 'Description', value: 'description' },
+        { name: 'Comments', value: 'comments' },
+        { name: 'Changelog / History', value: 'changelog' },
+        { name: 'Attachments', value: 'attachments' },
+        { name: 'Change Priority', value: 'change_priority' },
+        { name: 'Change Status', value: 'change_status' },
+        { name: 'Exit', value: 'exit' }
+      ];
+
+      let exitLoop = false;
+      while (!exitLoop) {
+        const choiceAns = await inquirer.prompt([
+          { type: 'list', name: 'detail', message: `What would you like to do for ${ticket.key}?`, choices: detailChoices, pageSize: 12 }
+        ]);
+
+        switch (choiceAns.detail) {
+          case 'summary':
+            console.log(chalk.bold('\nSummary:'));
+            console.log(ticket.fields.summary || 'No summary');
+            break;
+
+          case 'description':
+            console.log(chalk.bold('\nDescription:'));
+            console.log(ticket.fields.description || 'No description');
+            break;
+
+          case 'comments': {
+            console.log(chalk.bold('\nComments:'));
+            const comments = await jiraClient.getComments(ticket.key);
+            if (!comments || comments.length === 0) {
+              console.log(chalk.gray('No comments'));
+            } else {
+              comments.forEach((c: any, idx: number) => {
+                console.log(chalk.yellow(`\n[${idx + 1}] ${c.author.displayName} (${c.created}):`));
+                console.log(c.body || '(empty)');
+              });
+            }
+            break;
+          }
+
+          case 'changelog': {
+            console.log(chalk.bold('\nChangelog / History:'));
+            const changelog = await jiraClient.getChangelog(ticket.key);
+            const histories = changelog.histories || [];
+            if (histories.length === 0) {
+              console.log(chalk.gray('No changelog entries'));
+            } else {
+              histories.slice(-20).reverse().forEach((h: any) => {
+                console.log(chalk.gray(`\nBy: ${h.author.displayName} at ${h.created}`));
+                h.items.forEach((it: any) => {
+                  console.log(chalk.magenta(` - ${it.field}: ${it.fromString || ''} → ${it.toString || ''}`));
+                });
+              });
+            }
+            break;
+          }
+
+          case 'attachments': {
+            console.log(chalk.bold('\nAttachments:'));
+            const attachments = await jiraClient.getAttachments(ticket.key);
+            if (!attachments || attachments.length === 0) {
+              console.log(chalk.gray('No attachments'));
+            } else {
+              attachments.forEach((a: any) => {
+                console.log(chalk.cyan(`\n- ${a.filename} (${a.size} bytes) by ${a.author?.displayName || 'unknown'}`));
+                console.log(chalk.gray(`  URL: ${a.content}`));
+              });
+            }
+            break;
+          }
+
+          case 'change_priority': {
+            await interactiveChangePriority(ticket.key);
+            // refresh ticket
+            console.log(chalk.blue('\n🔍 Refreshing ticket...'));
+            await jiraClient.getTicket(ticket.key);
+            break;
+          }
+
+          case 'change_status': {
+            await interactiveChangeStatus(ticket.key);
+            // refresh ticket
+            console.log(chalk.blue('\n🔍 Refreshing ticket...'));
+            await jiraClient.getTicket(ticket.key);
+            break;
+          }
+
+          case 'exit':
+          default:
+            exitLoop = true;
+            break;
+        }
+
+        if (!exitLoop) {
+          await inquirer.prompt([{ type: 'input', name: 'continue', message: 'Press Enter to continue...' }]);
+        }
+      }
+
+      process.exit(0);
+    } catch (error) {
+      console.error(chalk.red('❌ Error handling branch-ticket:'), error instanceof Error ? error.message : error);
       process.exit(1);
     }
   });
