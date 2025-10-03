@@ -547,6 +547,7 @@ program
               { name: 'Changelog / History', value: 'changelog' },
               { name: 'Attachments', value: 'attachments' },
               { name: 'Change Priority', value: 'change_priority' },
+              { name: 'Change Status', value: 'change_status' },
               { name: 'Back to ticket list', value: 'back' }
             ];
 
@@ -624,6 +625,11 @@ program
                   break;
                 }
 
+                case 'change_status': {
+                  await interactiveChangeStatus(ticket.key);
+                  break;
+                }
+
                 case 'back':
                 default:
                   backToList = true;
@@ -646,6 +652,66 @@ program
       process.exit(1);
     }
   });
+
+// Reusable interactive status change flow
+async function interactiveChangeStatus(ticketId: string, options?: { dryRun?: boolean; force?: boolean }) {
+  try {
+    console.log(chalk.blue(`🔍 Loading ticket ${ticketId} and available transitions...`));
+    const ticket = await jiraClient.getTicket(ticketId);
+    if (!ticket) return false;
+
+    const transitions = await jiraClient.getTransitions(ticketId);
+    if (!transitions || transitions.length === 0) {
+      console.log(chalk.yellow('No available transitions for this ticket.'));
+      return false;
+    }
+
+    if (options?.dryRun) {
+      console.log(chalk.green('Available transitions:'));
+      transitions.forEach((t: any) => console.log(`- ${t.id}: ${t.name} -> ${t.to?.name || ''}`));
+      return true;
+    }
+
+    // Build map by target status name
+    const mapByToName = transitions.reduce((acc: any, t: any) => {
+      const toName = t.to?.name || t.name || `Transition ${t.id}`;
+      acc[toName.toLowerCase()] = acc[toName.toLowerCase()] || [];
+      acc[toName.toLowerCase()].push(t);
+      return acc;
+    }, {} as Record<string, any[]>);
+
+    // Ask user to pick a transition
+    const choices = transitions.map((t: any) => ({ name: `${t.id}: ${t.name} → ${t.to?.name || ''}`, value: t.id }));
+    const ans = await inquirer.prompt([{ type: 'list', name: 'tid', message: `Select transition for ${ticketId}:`, choices, pageSize: 12 }]);
+    const chosenTransition = transitions.find((t: any) => t.id === ans.tid);
+    if (!chosenTransition) {
+      console.log(chalk.red('No transition selected'));
+      return false;
+    }
+
+    if (!options?.force) {
+      const confirm = await inquirer.prompt([{ type: 'confirm', name: 'ok', message: `Apply transition '${chosenTransition.name}' -> '${chosenTransition.to?.name}' on ${ticketId}?`, default: false }]);
+      if (!confirm.ok) {
+        console.log(chalk.gray('Cancelled'));
+        return false;
+      }
+    }
+
+    const result = await jiraClient.transitionIssue(ticketId, chosenTransition.id);
+    if (result && result.success) {
+      console.log(chalk.green(`✅ Transition applied: ${chosenTransition.name} -> ${chosenTransition.to?.name}`));
+      await jiraClient.getTicket(ticketId);
+      return true;
+    }
+
+    console.log(chalk.red('❌ Failed to apply transition'));
+    console.log(result);
+    return false;
+  } catch (error) {
+    console.error(chalk.red('❌ Error during interactive status change:'), error instanceof Error ? error.message : error);
+    return false;
+  }
+}
 
 // Update ticket priority command
 program
@@ -676,34 +742,23 @@ program
   .option('-d, --dry-run', 'Show available transitions without performing any change')
   .option('-f, --force', 'Skip confirmation prompts')
   .action(async (ticketId: string, statusName: string | undefined, options) => {
+    // Reuse interactiveChangeStatus helper which prefers per-issue transitions and handles confirmations
     try {
-      console.log(chalk.blue(`🔍 Preparing to change status for ${ticketId}...`));
-
-      const ticket = await jiraClient.getTicket(ticketId);
-      if (!ticket) return;
-
-      const transitions = await jiraClient.getTransitions(ticketId);
-      if (!transitions || transitions.length === 0) {
-        console.log(chalk.yellow('No available transitions for this ticket.'));
-        return;
-      }
-
-      const mapByToName = transitions.reduce((acc: any, t: any) => {
-        const toName = t.to?.name || t.name || `Transition ${t.id}`;
-        acc[toName.toLowerCase()] = acc[toName.toLowerCase()] || [];
-        acc[toName.toLowerCase()].push(t);
-        return acc;
-      }, {} as Record<string, any[]>);
-
       if (options.dryRun) {
-        console.log(chalk.green('Available transitions:'));
-        transitions.forEach((t: any) => console.log(`- ${t.id}: ${t.name} -> ${t.to?.name || ''}`));
+        await interactiveChangeStatus(ticketId, { dryRun: true });
         return;
       }
-
-      let chosenTransition: any | null = null;
 
       if (statusName) {
+        // If user provided a statusName, we try to map and apply it non-interactively where possible
+        const transitions = await jiraClient.getTransitions(ticketId);
+        const mapByToName = transitions.reduce((acc: any, t: any) => {
+          const toName = t.to?.name || t.name || `Transition ${t.id}`;
+          acc[toName.toLowerCase()] = acc[toName.toLowerCase()] || [];
+          acc[toName.toLowerCase()].push(t);
+          return acc;
+        }, {} as Record<string, any[]>);
+
         const matches = mapByToName[statusName.toLowerCase()];
         if (!matches || matches.length === 0) {
           console.log(chalk.red(`No transition leads to status "${statusName}"`));
@@ -712,42 +767,32 @@ program
           return;
         }
 
-        if (matches.length === 1) {
-          chosenTransition = matches[0];
-        } else {
-          // ambiguous - ask user to choose
+        let chosenTransition = matches.length === 1 ? matches[0] : null;
+        if (!chosenTransition) {
           const choice = await inquirer.prompt([{ type: 'list', name: 'tid', message: 'Multiple transitions match, choose one:', choices: matches.map((m: any) => ({ name: `${m.id}: ${m.name}`, value: m.id })) }]);
           chosenTransition = matches.find((m: any) => m.id === choice.tid);
         }
-      } else {
-        // interactive selection
-        const choices = transitions.map((t: any) => ({ name: `${t.id}: ${t.name} → ${t.to?.name || ''}`, value: t.id }));
-        const ans = await inquirer.prompt([{ type: 'list', name: 'tid', message: `Select transition for ${ticketId}:`, choices, pageSize: 10 }]);
-        chosenTransition = transitions.find((t: any) => t.id === ans.tid);
-      }
 
-      if (!chosenTransition) {
-        console.log(chalk.red('No transition selected'));
-        return;
-      }
-
-      // If not forced, confirm
-      if (!options.force) {
-        const confirm = await inquirer.prompt([{ type: 'confirm', name: 'ok', message: `Apply transition '${chosenTransition.name}' -> '${chosenTransition.to?.name}' on ${ticketId}?`, default: false }]);
-        if (!confirm.ok) {
-          console.log(chalk.gray('Cancelled'));
-          return;
+        if (!options.force) {
+          const confirm = await inquirer.prompt([{ type: 'confirm', name: 'ok', message: `Apply transition '${chosenTransition.name}' -> '${chosenTransition.to?.name}' on ${ticketId}?`, default: false }]);
+          if (!confirm.ok) {
+            console.log(chalk.gray('Cancelled'));
+            return;
+          }
         }
-      }
 
-      const result = await jiraClient.transitionIssue(ticketId, chosenTransition.id);
-      if (result && result.success) {
-        console.log(chalk.green(`✅ Transition applied: ${chosenTransition.name} -> ${chosenTransition.to?.name}`));
-        // Show updated ticket summary
-        await jiraClient.getTicket(ticketId);
+        const result = await jiraClient.transitionIssue(ticketId, chosenTransition.id);
+        if (result && result.success) {
+          console.log(chalk.green(`✅ Transition applied: ${chosenTransition.name} -> ${chosenTransition.to?.name}`));
+          await jiraClient.getTicket(ticketId);
+        } else {
+          console.log(chalk.red('❌ Failed to apply transition'));
+          console.log(result);
+        }
+
       } else {
-        console.log(chalk.red('❌ Failed to apply transition'));
-        console.log(result);
+        // No statusName provided — interactive flow
+        await interactiveChangeStatus(ticketId, { force: options.force });
       }
     } catch (error) {
       console.error(chalk.red('❌ Error changing status:'), error instanceof Error ? error.message : error);
