@@ -1,7 +1,7 @@
-# agent_test
+# jira-cli
 
 ## Overview
-Brief description of the agent_test project.
+Brief description of the jira-cli project.
 
 ## Project Management
 This project uses a phase-based task management approach:
@@ -85,7 +85,7 @@ jira-cli --help
 To undo the link:
 
 ```bash
-npm unlink -g agent_test   # or run npm unlink inside the project then unlink globally
+npm unlink -g jira-cli   # or run npm unlink inside the project then unlink globally
 ```
 
 ### Quick usage examples
@@ -142,7 +142,7 @@ Notes:
 
 ## Project Structure
 ```
-agent_test/
+jira-cli/
 ├── .github/
 │   └── copilot-instructions.md  # Development guidelines for AI assistance
 ├── README.md                    # This file

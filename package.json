@@ -1,5 +1,5 @@
 {
-  "name": "productivity-agent",
+  "name": "jira-cli",
   "version": "1.0.0",
   "description": "Local productivity agent for secure environments",
   "main": "dist/index.js",
@@ -12,11 +12,11 @@
     "cli": "tsx src/jira-cli.ts"
   },
   "keywords": [
-    "agent",
+    "jira",
+    "cli",
     "automation",
     "productivity",
-    "ollama",
-    "jira"
+    "ollama"
   ],
   "author": "Your Name",
   "license": "MIT",
@@ -35,7 +35,6 @@
   }
   ,
   "bin": {
-    "jira": "./bin/jira",
     "jira-cli": "./bin/jira"
   }
 }

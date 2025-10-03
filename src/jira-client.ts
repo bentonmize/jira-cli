@@ -529,7 +529,7 @@ class JiraClient {
 
 // Test script
 async function main() {
-  console.log(chalk.bold.blue('🤖 JIRA Agent Test Suite\n'));
+  console.log(chalk.bold.blue('🤖 JIRA CLI Test Suite\n'));
 
   // Check environment variables
   const requiredVars = ['JIRA_URL', 'JIRA_TOKEN'];

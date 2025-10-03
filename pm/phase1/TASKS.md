@@ -1,4 +1,4 @@
-# agent_test - Phase 1 Tasks - Hybrid CLI + LLM Agent
+# jira-cli - Phase 1 Tasks - Hybrid CLI + LLM Agent
 
 ## Project Overview
 Building a productivity agent with hybrid architecture:

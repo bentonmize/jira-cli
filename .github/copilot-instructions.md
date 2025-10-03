@@ -1,7 +1,7 @@
-# Copilot Instructions for agent_test
+# Copilot Instructions for jira-cli
 
 ## Project Overview
-This is the agent_test project. Please follow these guidelines when assisting with development:
+This is the jira-cli project. Please follow these guidelines when assisting with development:
 
 ## Project Structure
 - `pm/` - Project management files and documentation

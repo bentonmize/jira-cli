@@ -1,4 +1,5 @@
 import axios from 'axios';
+import type { AxiosRequestConfig } from 'axios';
 import dotenv from 'dotenv';
 
 // Load environment variables
@@ -14,33 +15,20 @@ async function debugAuth() {
   console.log(`Token: ${token?.substring(0, 10)}...${token?.substring(token.length - 4)}`);
   console.log(`URL: ${url}`);
   
-  // Try different authentication methods
+  // Try different authentication methods. Use flags instead of embedding possibly-undefined
+  // env values directly into the config so TypeScript doesn't complain about `string | undefined`.
   const authMethods = [
     {
       name: 'Basic Auth (email:token)',
-      config: {
-        auth: {
-          username: email,
-          password: token
-        }
-      }
+      config: { useAuth: true }
     },
     {
       name: 'Authorization Header (Manual)',
-      config: {
-        headers: {
-          'Authorization': `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`
-        }
-      }
+      config: { useHeaderBasic: true }
     },
     {
       name: 'API v3 instead of v2',
-      config: {
-        auth: {
-          username: email,
-          password: token
-        }
-      },
+      config: { useAuth: true },
       endpoint: '/rest/api/3/myself'
     }
   ];
@@ -50,11 +38,33 @@ async function debugAuth() {
       console.log(`\n🧪 Testing: ${method.name}`);
       
       const endpoint = method.endpoint || '/rest/api/2/myself';
-      const response = await axios.get(`${url}${endpoint}`, {
-        ...method.config,
+
+      // Build a type-safe AxiosRequestConfig for this attempt.
+      const requestConfig: AxiosRequestConfig = {
         timeout: 10000,
-        validateStatus: () => true // Don't throw on 4xx/5xx
-      });
+        validateStatus: () => true
+      };
+
+      if (method.config) {
+        if ((method.config as any).useAuth) {
+          if (email && token) {
+            requestConfig.auth = { username: email, password: token };
+          } else {
+            console.log('   ⚠️ Skipping auth: JIRA_EMAIL or JIRA_TOKEN not set');
+          }
+        }
+        if ((method.config as any).useHeaderBasic) {
+          if (email && token) {
+            requestConfig.headers = {
+              Authorization: `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`
+            };
+          } else {
+            console.log('   ⚠️ Skipping header auth: JIRA_EMAIL or JIRA_TOKEN not set');
+          }
+        }
+      }
+
+      const response = await axios.get(`${url}${endpoint}`, requestConfig);
 
       console.log(`✅ Status: ${response.status}`);
       if (response.status === 200) {
