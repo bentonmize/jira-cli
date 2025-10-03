@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+
+// Small wrapper to run the project CLI as `jira`
+// It invokes the TypeScript entrypoint via tsx.
+
+(async () => {
+	const { spawnSync } = await import('child_process');
+	spawnSync('npx', ['tsx', 'src/jira-cli.ts', ...process.argv.slice(2)], { stdio: 'inherit' });
+})();
