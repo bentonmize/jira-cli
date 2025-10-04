@@ -631,16 +631,23 @@ program
 
             // The ticket details are already printed by getTicket method
             // Present an interactive menu for more details
-            const detailChoices = [
-              { name: 'Summary', value: 'summary' },
-              { name: 'Description', value: 'description' },
-              { name: 'Comments', value: 'comments' },
-              { name: 'Changelog / History', value: 'changelog' },
-              { name: 'Attachments', value: 'attachments' },
-              { name: 'Change Priority', value: 'change_priority' },
-              { name: 'Change Status', value: 'change_status' },
-              { name: 'Back to ticket list', value: 'back' }
-            ];
+            // Build detail choices dynamically; add 'Assign to me' for Stories
+            const detailChoices: any[] = [
+                { name: 'Summary', value: 'summary' },
+                { name: 'Description', value: 'description' },
+                { name: 'Comments', value: 'comments' },
+                { name: 'Changelog / History', value: 'changelog' },
+                { name: 'Attachments', value: 'attachments' },
+                { name: 'Change Priority', value: 'change_priority' },
+                { name: 'Change Status', value: 'change_status' }
+              ];
+
+            const isUnassigned = !ticket.fields?.assignee;
+            if (isUnassigned) {
+              detailChoices.push({ name: 'Assign to me (if unassigned)', value: 'assign_me' });
+            }
+
+            detailChoices.push({ name: 'Back to ticket list', value: 'back' });
 
             let backToList = false;
             while (!backToList) {
@@ -713,6 +720,11 @@ program
                 case 'change_priority': {
                   // call reusable interactive flow
                   await interactiveChangePriority(ticket.key);
+                  break;
+                }
+
+                case 'assign_me': {
+                  await jiraClient.assignIssueToMe(ticket.key);
                   break;
                 }
 
@@ -891,6 +903,39 @@ program
     }
   });
 
+// Assign to me command
+program
+  .command('assign-me [ticketId]')
+  .description('Assign the ticket to the current user (if unassigned). If no ticketId provided, will infer from current git branch.')
+  .action(async (ticketId: string | undefined) => {
+    try {
+      let id = ticketId;
+      if (!id) {
+        const inferred = await getTicketFromCurrentBranch();
+        if (!inferred) {
+          console.log(chalk.yellow('⚠️ No ticket ID provided and none found in current branch.'));
+          process.exit(1);
+        }
+        id = inferred;
+        console.log(chalk.gray(`Inferred ticket ${id} from branch`));
+      }
+
+      const ticket = await jiraClient.getTicket(id);
+      if (!ticket) {
+        console.log(chalk.red('❌ Ticket not found'));
+        process.exit(1);
+      }
+
+      const success = await jiraClient.assignIssueToMe(id!);
+      if (success) {
+        console.log(chalk.green(`✅ ${id} is now assigned to you`));
+      }
+    } catch (error) {
+      console.error(chalk.red('❌ Error assigning to me:'), error instanceof Error ? error.message : error);
+      process.exit(1);
+    }
+  });
+
 // Helper: detect JIRA ticket key from current git branch name
 async function getTicketFromCurrentBranch(): Promise<string | null> {
   try {
@@ -947,16 +992,22 @@ program
       }
 
       // Reuse the interactive ticket detail flow from pick-filter: show details and present actions
-      const detailChoices = [
+      const detailChoices: any[] = [
         { name: 'Summary', value: 'summary' },
         { name: 'Description', value: 'description' },
         { name: 'Comments', value: 'comments' },
         { name: 'Changelog / History', value: 'changelog' },
         { name: 'Attachments', value: 'attachments' },
         { name: 'Change Priority', value: 'change_priority' },
-        { name: 'Change Status', value: 'change_status' },
-        { name: 'Exit', value: 'exit' }
+        { name: 'Change Status', value: 'change_status' }
       ];
+
+      const isUnassigned = !ticket.fields?.assignee;
+      if (isUnassigned) {
+        detailChoices.push({ name: 'Assign to me (if unassigned)', value: 'assign_me' });
+      }
+
+      detailChoices.push({ name: 'Exit', value: 'exit' });
 
       let exitLoop = false;
       while (!exitLoop) {
@@ -1033,6 +1084,11 @@ program
             // refresh ticket
             console.log(chalk.blue('\n🔍 Refreshing ticket...'));
             await jiraClient.getTicket(ticket.key);
+            break;
+          }
+
+          case 'assign_me': {
+            await jiraClient.assignIssueToMe(ticket.key);
             break;
           }
 

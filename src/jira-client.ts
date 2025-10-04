@@ -525,6 +525,64 @@ class JiraClient {
       return err;
     }
   }
+
+  /**
+   * Assign the issue to the current authenticated user if it's not already assigned.
+   */
+  async assignIssueToMe(ticketId: string) {
+    try {
+      console.log(chalk.blue(`🔄 Assigning ${ticketId} to current user if unassigned...`));
+
+      // Fetch the issue to check current assignee
+      const issueResp = await axios.get(`${this.config.url}/rest/api/2/issue/${ticketId}`, { headers: this.headers });
+      const issue = issueResp.data;
+      const currentAssignee = issue.fields?.assignee;
+      if (currentAssignee) {
+        console.log(chalk.yellow(`⚠️ ${ticketId} is already assigned to ${currentAssignee.displayName || currentAssignee.name || currentAssignee.accountId}`));
+        return false;
+      }
+
+      // Get current user details
+      const meResp = await axios.get(`${this.config.url}/rest/api/2/myself`, { headers: this.headers });
+      const me = meResp.data;
+
+      // Prefer accountId (Cloud), fall back to name or key if available
+      const accountId = me.accountId || me.name || me.key || me.userName;
+      if (!accountId) {
+        console.log(chalk.red('❌ Could not determine current user account id/name to assign the issue'));
+        return false;
+      }
+
+      // Try assigning using accountId (modern JIRA expects accountId)
+      try {
+        await axios.put(
+          `${this.config.url}/rest/api/2/issue/${ticketId}/assignee`,
+          { accountId },
+          { headers: this.headers }
+        );
+        console.log(chalk.green(`✅ ${ticketId} assigned to ${me.displayName || accountId}`));
+        return true;
+      } catch (errAssign: any) {
+        // Try legacy 'name' property if accountId failed (server may expect username)
+        try {
+          await axios.put(
+            `${this.config.url}/rest/api/2/issue/${ticketId}/assignee`,
+            { name: me.name || me.userName || accountId },
+            { headers: this.headers }
+          );
+          console.log(chalk.green(`✅ ${ticketId} assigned to ${me.displayName || accountId}`));
+          return true;
+        } catch (err2: any) {
+          console.log(chalk.red(`❌ Failed to assign ${ticketId}: ${errAssign?.message || err2?.message || 'unknown error'}`));
+          return false;
+        }
+      }
+
+    } catch (error: any) {
+      console.log(chalk.red(`❌ Error assigning issue: ${error.message}`));
+      return false;
+    }
+  }
 }
 
 // Test script
