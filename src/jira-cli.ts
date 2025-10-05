@@ -6,6 +6,7 @@ import inquirer from 'inquirer';
 import { JiraClient } from './jira-client.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
+import { parseTicketFromBranchName } from './git-utils.js';
 
 const execP = promisify(exec);
 
@@ -943,23 +944,10 @@ async function getTicketFromCurrentBranch(): Promise<string | null> {
     const branch = String(stdout || '').trim();
     if (!branch) return null;
 
-      // Build a regex from env JIRA_PROJECT_KEYS if provided (comma-separated keys like BASAL,AGPT,SGNL)
       const envKeys = process.env.JIRA_PROJECT_KEYS;
-      let regex: RegExp;
-      if (envKeys) {
-        const keys = envKeys.split(',').map(k => k.trim()).filter(Boolean).map(k => k.replace(/[^A-Za-z0-9]/g, ''));
-        if (keys.length > 0) {
-          const group = keys.map(k => k.toUpperCase()).join('|');
-          regex = new RegExp(`\\b(?:${group})-\\d+\\b`, 'i');
-        } else {
-          regex = /([A-Z][A-Z0-9]+-\d+)/i;
-        }
-      } else {
-        regex = /([A-Z][A-Z0-9]+-\d+)/i; // generic fallback
-      }
-
-      const m = branch.match(regex);
-      if (m && m[0]) return String(m[0]);
+      const projectKeys = envKeys ? envKeys.split(',').map(s => s.trim()).filter(Boolean) : undefined;
+      const ticket = parseTicketFromBranchName(branch, projectKeys);
+      if (ticket) return ticket;
     return null;
   } catch (err) {
     return null;
