@@ -1,0 +1,9 @@
+#!/usr/bin/env sh
+. "$(dirname -- "$0")/_/husky.sh"
+
+# Run tests before allowing commit
+npm test || {
+  echo "\nTests failed — aborting commit. Run 'npm test' to see details." >&2
+  exit 1
+}
+npm test
