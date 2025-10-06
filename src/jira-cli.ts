@@ -7,6 +7,7 @@ import { JiraClient } from './jira-client.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { parseTicketFromBranchName } from './git-utils.js';
+import { assignMeHandler, branchTicketHandler } from './handlers.js';
 
 const execP = promisify(exec);
 
@@ -927,9 +928,13 @@ program
         process.exit(1);
       }
 
-      const success = await jiraClient.assignIssueToMe(id!);
-      if (success) {
+      // Use assignMeHandler to perform assignment (allows test mocking)
+      const result = await assignMeHandler({ ticketId: id, jiraClient, getTicketFromCurrentBranch });
+      if (result.success) {
         console.log(chalk.green(`✅ ${id} is now assigned to you`));
+      } else {
+        console.log(chalk.red('❌ Failed to assign:'), result.message);
+        process.exit(1);
       }
     } catch (error) {
       console.error(chalk.red('❌ Error assigning to me:'), error instanceof Error ? error.message : error);
@@ -960,138 +965,13 @@ program
   .description('Detect ticket from current git branch and open interactive ticket options')
   .action(async () => {
     try {
-      console.log(chalk.blue('🔎 Detecting ticket from current git branch...'));
-      const ticketId = await getTicketFromCurrentBranch();
-      if (!ticketId) {
-        console.log(chalk.yellow('⚠️ No ticket key found in current branch name'));
-        console.log(chalk.gray('Branch naming examples: BASAL-1023/desc or BASAL-1023-info'));
+      // Delegate to branchTicketHandler so tests can exercise the logic
+      const result = await branchTicketHandler({ jiraClient, inquirer, getTicketFromCurrentBranch });
+      if (!result.success) {
+        console.log(chalk.red('❌'), result.message || 'branch-ticket failed');
         process.exit(1);
       }
-
-      console.log(chalk.green(`✅ Found ticket ${ticketId} based on branch`));
-
-      // Fetch ticket to ensure it exists
-      console.log(chalk.blue(`
-🔍 Fetching ticket ${ticketId}...`));
-      const ticket = await jiraClient.getTicket(ticketId);
-      if (!ticket) {
-        console.log(chalk.red('❌ Ticket not found in JIRA'));
-        process.exit(1);
-      }
-
-      // Reuse the interactive ticket detail flow from pick-filter: show details and present actions
-      const detailChoices: any[] = [
-        { name: 'Summary', value: 'summary' },
-        { name: 'Description', value: 'description' },
-        { name: 'Comments', value: 'comments' },
-        { name: 'Changelog / History', value: 'changelog' },
-        { name: 'Attachments', value: 'attachments' },
-        { name: 'Change Priority', value: 'change_priority' },
-        { name: 'Change Status', value: 'change_status' }
-      ];
-
-      const isUnassigned = !ticket.fields?.assignee;
-      if (isUnassigned) {
-        detailChoices.push({ name: 'Assign to me (if unassigned)', value: 'assign_me' });
-      }
-
-      detailChoices.push({ name: 'Exit', value: 'exit' });
-
-      let exitLoop = false;
-      while (!exitLoop) {
-        const choiceAns = await inquirer.prompt([
-          { type: 'list', name: 'detail', message: `What would you like to do for ${ticket.key}?`, choices: detailChoices, pageSize: 12 }
-        ]);
-
-        switch (choiceAns.detail) {
-          case 'summary':
-            console.log(chalk.bold('\nSummary:'));
-            console.log(ticket.fields.summary || 'No summary');
-            break;
-
-          case 'description':
-            console.log(chalk.bold('\nDescription:'));
-            console.log(ticket.fields.description || 'No description');
-            break;
-
-          case 'comments': {
-            console.log(chalk.bold('\nComments:'));
-            const comments = await jiraClient.getComments(ticket.key);
-            if (!comments || comments.length === 0) {
-              console.log(chalk.gray('No comments'));
-            } else {
-              comments.forEach((c: any, idx: number) => {
-                console.log(chalk.yellow(`\n[${idx + 1}] ${c.author.displayName} (${c.created}):`));
-                console.log(c.body || '(empty)');
-              });
-            }
-            break;
-          }
-
-          case 'changelog': {
-            console.log(chalk.bold('\nChangelog / History:'));
-            const changelog = await jiraClient.getChangelog(ticket.key);
-            const histories = changelog.histories || [];
-            if (histories.length === 0) {
-              console.log(chalk.gray('No changelog entries'));
-            } else {
-              histories.slice(-20).reverse().forEach((h: any) => {
-                console.log(chalk.gray(`\nBy: ${h.author.displayName} at ${h.created}`));
-                h.items.forEach((it: any) => {
-                  console.log(chalk.magenta(` - ${it.field}: ${it.fromString || ''} → ${it.toString || ''}`));
-                });
-              });
-            }
-            break;
-          }
-
-          case 'attachments': {
-            console.log(chalk.bold('\nAttachments:'));
-            const attachments = await jiraClient.getAttachments(ticket.key);
-            if (!attachments || attachments.length === 0) {
-              console.log(chalk.gray('No attachments'));
-            } else {
-              attachments.forEach((a: any) => {
-                console.log(chalk.cyan(`\n- ${a.filename} (${a.size} bytes) by ${a.author?.displayName || 'unknown'}`));
-                console.log(chalk.gray(`  URL: ${a.content}`));
-              });
-            }
-            break;
-          }
-
-          case 'change_priority': {
-            await interactiveChangePriority(ticket.key);
-            // refresh ticket
-            console.log(chalk.blue('\n🔍 Refreshing ticket...'));
-            await jiraClient.getTicket(ticket.key);
-            break;
-          }
-
-          case 'change_status': {
-            await interactiveChangeStatus(ticket.key);
-            // refresh ticket
-            console.log(chalk.blue('\n🔍 Refreshing ticket...'));
-            await jiraClient.getTicket(ticket.key);
-            break;
-          }
-
-          case 'assign_me': {
-            await jiraClient.assignIssueToMe(ticket.key);
-            break;
-          }
-
-          case 'exit':
-          default:
-            exitLoop = true;
-            break;
-        }
-
-        if (!exitLoop) {
-          await inquirer.prompt([{ type: 'input', name: 'continue', message: 'Press Enter to continue...' }]);
-        }
-      }
-
-      process.exit(0);
+      // otherwise let the handler handle its actions (we don't exit here)
     } catch (error) {
       console.error(chalk.red('❌ Error handling branch-ticket:'), error instanceof Error ? error.message : error);
       process.exit(1);
