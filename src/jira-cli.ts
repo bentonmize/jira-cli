@@ -499,7 +499,7 @@ program
 program
   .command('pick-filter')
   .description('Interactively select and run a saved JIRA filter')
-  .option('-l, --limit <limit>', 'Limit number of results', '20')
+  .option('-l, --limit <limit>', 'Limit number of results', '50')
   .action(async (options) => {
     try {
       console.log(chalk.blue('🔍 Loading your saved filters...'));
