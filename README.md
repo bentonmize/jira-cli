@@ -59,6 +59,25 @@ npm install
 npm run cli -- --help
 ```
 
+Important development note:
+
+1. Add unit tests for new behavior and make sure they run locally.
+2. Tests must pass before committing changes. Run:
+
+```bash
+npm test
+# or
+npx vitest
+```
+
+3. After a successful build and tests, install the CLI globally so you can use it system-wide during development:
+
+```bash
+npm install -g .
+# then run
+jira-cli --help
+```
+
 ### Install (make CLI available system-wide)
 You have two simple options to make the `jira-cli` command available globally on your machine.
 

@@ -5,11 +5,12 @@
   "main": "dist/index.js",
   "type": "module",
   "scripts": {
-    "build": "tsc",
-    "start": "node dist/index.js",
-    "dev": "tsx src/index.ts",
-    "test-jira": "tsx src/jira-client.ts",
-    "cli": "tsx src/jira-cli.ts"
+  "build": "tsc",
+  "start": "node dist/index.js",
+  "dev": "tsx src/index.ts",
+  "test": "vitest",
+  "test-jira": "tsx src/jira-client.ts",
+  "cli": "tsx src/jira-cli.ts"
   },
   "keywords": [
     "jira",

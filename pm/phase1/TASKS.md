@@ -131,6 +131,17 @@ We successfully built a fully functional CLI tool with:
 2. **Build basic JIRA commands (get, status, comment)**
 3. **Test CLI tool with real JIRA tickets**
 
+### Development rules (important)
+1. All new code must include tests for the main logic. Unit tests should be added to `test/` using Vitest.
+2. Tests must pass locally before committing changes. Run `npm test` (or `npx vitest`) and ensure all tests are green.
+3. After a successful build and tests, install the CLI globally on your machine to use the latest changes with:
+
+```bash
+npm install -g .
+```
+
+This makes the `jira-cli` command available system-wide during iterative development. When changing the code, rerun tests and reinstall globally as needed.
+
 ### 🎯 **Short Term (Next Session)**  
 1. **Add Ollama integration**
 2. **Build natural language parser**
